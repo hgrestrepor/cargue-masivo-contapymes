@@ -11,7 +11,7 @@
                 <p class="text-muted">
                     Este proceso va a generar los documento soporte para TRANSPORTES
                 </p>
-                <form id="uploadForm" method="POST" action="{{ url_for('upload_transportes') }}" enctype="multipart/form-data">
+                <form id="uploadForm" method="POST" action="{{ url_for('upload_transportes') }}" enctype="multipart/form-data" novalidate>
                     <div class="mb-3">
                         <input type="file" name="excel_file" id="excelFile" class="d-none" accept=".xlsx,.xls" required>
                         <button type="button" class="btn btn-outline-secondary"
@@ -21,7 +21,7 @@
                         <div id="fileName" class="text-muted small mt-2">Ningún archivo seleccionado</div>
                     </div>
                     <p class="text-muted small mb-3">
-                        El excel debe tener la siguiente estructura: <strong>NOMBRE PROFESIONAL, DOCUMENTO PROFESIONAL, CUENTA PROFESIONAL, NOMBRE DEL ACUDIENTE, NUMERO DE DOCUMENTO DEL ACUDIENTE, NATURALEZA, cuenta CONTABLE, CONCEPTO GENERAL, CONCEPTO DEL DETALLE, CENTRO DE COSTO, VALOR</strong>
+                        Selecciona el archivo Excel y luego presiona <strong>Cargar Excel</strong>.
                     </p>
                     <button type="submit" class="btn btn-success btn-lg">
                         Cargar Excel
@@ -69,6 +69,12 @@
             etiquetaArchivo.textContent = inputFile.files.length
                 ? inputFile.files[0].name
                 : 'Ningún archivo seleccionado';
+            var btnSel = form.querySelector('button[onclick]');
+            if (btnSel) {
+                btnSel.textContent = 'Seleccionar archivo Excel';
+                btnSel.classList.remove('btn-outline-warning');
+                btnSel.classList.add('btn-outline-secondary');
+            }
         });
     }
 
@@ -92,6 +98,12 @@
         var fileName = document.getElementById('fileName');
         if (!fileInput || !fileInput.files.length) {
             renderFlashes([['warning', 'Selecciona un archivo Excel antes de cargar.']]);
+            var btnSel = form.querySelector('button[onclick]');
+            if (btnSel && btnSel.textContent.indexOf('*') === -1) {
+                btnSel.textContent = btnSel.textContent.trim() + ' *';
+                btnSel.classList.remove('btn-outline-secondary');
+                btnSel.classList.add('btn-outline-warning');
+            }
             return;
         }
         var btn = form.querySelector('button[type="submit"]');

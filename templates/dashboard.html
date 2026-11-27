@@ -11,7 +11,7 @@
                 <p class="text-muted">
                     Este proceso va a generar los documento soporte para MADRES SUSTITUTAS
                 </p>
-                <form id="uploadForm" method="POST" action="{{ url_for('upload') }}" enctype="multipart/form-data">
+                <form id="uploadForm" method="POST" action="{{ url_for('upload') }}" enctype="multipart/form-data" novalidate>
                     <div class="mb-3">
                         <input type="file" name="excel_file" id="excelFile" class="d-none" accept=".xlsx,.xls" required>
                         <button type="button" class="btn btn-outline-secondary"
@@ -20,6 +20,9 @@
                         </button>
                         <div id="fileName" class="text-muted small mt-2">Ningún archivo seleccionado</div>
                     </div>
+                    <p class="text-muted small mb-3">
+                        Selecciona el archivo Excel y luego presiona <strong>Cargar Excel</strong>.
+                    </p>
                     <p class="text-muted small mb-3">
                         El excel debe tener la columna <strong>cedula</strong> (agrupa los movimientos) y la naturaleza
                         en la columna <strong>Naturaleza</strong> o, si no viene con nombre, en las
@@ -74,6 +77,12 @@
             etiquetaArchivo.textContent = inputFile.files.length
                 ? inputFile.files[0].name
                 : 'Ningún archivo seleccionado';
+            var btnSel = form.querySelector('button[onclick]');
+            if (btnSel) {
+                btnSel.textContent = 'Seleccionar archivo Excel';
+                btnSel.classList.remove('btn-outline-warning');
+                btnSel.classList.add('btn-outline-secondary');
+            }
         });
     }
 
@@ -97,6 +106,12 @@
         var fileName = document.getElementById('fileName');
         if (!fileInput || !fileInput.files.length) {
             renderFlashes([['warning', 'Selecciona un archivo Excel antes de cargar.']]);
+            var btnSel = form.querySelector('button[onclick]');
+            if (btnSel && btnSel.textContent.indexOf('*') === -1) {
+                btnSel.textContent = btnSel.textContent.trim() + ' *';
+                btnSel.classList.remove('btn-outline-secondary');
+                btnSel.classList.add('btn-outline-warning');
+            }
             return;
         }
         var btn = form.querySelector('button[type="submit"]');
