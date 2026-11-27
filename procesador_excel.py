@@ -679,10 +679,66 @@ def _sanitize_filename(value):
     return name or "sin_tercero"
 
 
-def _fecha_contable():
-    """30 del mes anterior a la fecha actual, formato mm/dd/aaaa."""
-    ultimo_dia_mes_anterior = datetime.now().replace(day=1) - timedelta(days=1)
-    return datetime(ultimo_dia_mes_anterior.year, ultimo_dia_mes_anterior.month, 30).strftime(FORMATO_FECHA)
+def _columna_fecha(df):
+    """Devuelve la columna cuyo nombre normalizado es 'fecha', si existe."""
+    for col in df.columns:
+        if _normalize(col) == "fecha":
+            return col
+    return None
+
+
+def _convertir_valor_fecha(valor):
+    """Convierte un valor de Excel (datetime, Timestamp o texto) a mm/dd/aaaa.
+    Devuelve None si no se puede interpretar."""
+    if valor is None:
+        return None
+    try:
+        if pd.isna(valor):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if hasattr(valor, "strftime"):
+        try:
+            return valor.strftime(FORMATO_FECHA)
+        except Exception:
+            pass
+    texto = _to_str(valor)
+    if not texto:
+        return None
+    for fmt in ("%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d", "%d-%m-%Y", "%m-%d-%Y"):
+        try:
+            return datetime.strptime(texto, fmt).strftime(FORMATO_FECHA)
+        except ValueError:
+            continue
+    if len(texto) == 10 and texto[2] in "/-" and texto[5] in "/-":
+        sep = texto[2]
+        a, b, c = texto.split(sep)
+        if a.isdigit() and b.isdigit() and c.isdigit():
+            if int(a) > 12:
+                return f"{b}/{a}/{c}"
+            return texto
+    return None
+
+
+def _fecha_contable(df=None):
+    """Fecha contable para los JSON.
+
+    Si el Excel tiene una columna 'fecha' con valor, se usa esa fecha.
+    Si no existe o está vacía, se aplica la regla:
+      - si el día actual es menor a 15 -> 30 del mes anterior
+      - si es 15 o mayor -> 30 del mes actual
+    Formato mm/dd/aaaa.
+    """
+    if df is None:
+        raise ValueError("Falta la columna 'fecha' en el Excel (no se recibio el dataframe).")
+    col = _columna_fecha(df)
+    if col is None:
+        raise ValueError("Falta la columna 'fecha' en el Excel. Agrega la columna 'fecha' con la fecha a usar.")
+    for valor in df[col].tolist():
+        convertida = _convertir_valor_fecha(valor)
+        if convertida:
+            return convertida
+    raise ValueError("La columna 'fecha' del Excel esta vacia. Ingresa la fecha a usar.")
 
 
 def _parse_template(template, default):
@@ -814,6 +870,11 @@ def generar_jsons(df, archivo_origen, template_padre=None, template_hijo=None,
 
     origen_base = os.path.splitext(os.path.basename(archivo_origen))[0]
 
+    try:
+        fecha = _fecha_contable(df)
+    except ValueError as e:
+        return 0, 0, str(e), []
+
     df, cuenta_credito = _preparar_dataframe(df)
 
     tercero_col = _find_column(df, CEDULA_PATTERNS, CEDULA_CONTAINS)
@@ -827,7 +888,6 @@ def generar_jsons(df, archivo_origen, template_padre=None, template_hijo=None,
         col = _column_exists(df, item["excel"])
         col_mapping.append({"json": item["json"], "excel": item["excel"], "col": col})
 
-    fecha = _fecha_contable()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     columnas_naturaleza = _columnas_naturaleza(df)
@@ -1092,7 +1152,10 @@ def generar_jsons_transporte(df, archivo_origen, template_transporte=None,
             col_documento = _find_named_column(df, item.get("excel", ""))
             break
 
-    fecha = _fecha_contable()
+    try:
+        fecha = _fecha_contable(df)
+    except ValueError as e:
+        return 0, 0, str(e), []
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     origen_base = os.path.splitext(os.path.basename(archivo_origen))[0]
     soporte_base = random.randint(43000, 49990)
