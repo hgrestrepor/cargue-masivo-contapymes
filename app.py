@@ -189,20 +189,36 @@ def upload():
 
     try:
         import pandas as pd
-        from procesador_excel import generar_jsons
+        from procesador_excel import generar_jsons, _fecha_contable, _columna_fecha, _preparar_dataframe
         from servicio_api import (
             get_auth, extraer_keyagente, get_base_url, enviar_operacion,
             extraer_encabezado, detalle_respuesta,
         )
 
-        df = pd.read_excel(filepath)
+        # Leer el Excel probando diferentes filas de header para encontrar la columna 'fecha'
+        df = None
+        for header_row in [0, 1, 2, None]:
+            df_try = pd.read_excel(filepath, header=header_row)
+            col_fecha = _columna_fecha(df_try)
+            if col_fecha is not None:
+                df = df_try
+                break
+
+        # Si aún no se encontró la columna fecha, intentar con _preparar_dataframe
+        if df is None:
+            df = pd.read_excel(filepath, header=None)
+            df_preparado, _ = _preparar_dataframe(df)
+            if df_preparado is not None and len(df_preparado.columns) > 0:
+                df = df_preparado
+
+        if df is None:
+            raise ValueError("No se pudo leer el archivo Excel correctamente")
+
         num_registros = len(df)
         cfg = get_config_json()
-        json_padre = cfg["json_padre"]
-        json_hijo = cfg["json_hijo"]
-        mapeo = cfg["mapeo"]
+
         creados, registros_json, error, archivos_generados = generar_jsons(
-            df, file.filename, json_padre, json_hijo, mapeo,
+            df, file.filename, cfg["json_padre"], cfg["json_hijo"], cfg["mapeo"],
             usuario=session.get("username", ""),
         )
         if error:
@@ -240,7 +256,7 @@ def upload():
             return responder(url_for("dashboard"), ok=False)
 
         save_config_json(
-            json_padre, json_hijo, cfg["mapeo"],
+            cfg["json_padre"], cfg["json_hijo"], cfg["mapeo"],
             endpoint={
                 "ep_ip": cfg["ep_ip"], "ep_puerto": cfg["ep_puerto"],
                 "ep_email": cfg["ep_email"], "ep_password": cfg["ep_password"],
