@@ -732,13 +732,38 @@ def _fecha_contable(df=None):
     if df is None:
         raise ValueError("Falta la columna 'fecha' en el Excel (no se recibio el dataframe).")
     col = _columna_fecha(df)
-    if col is None:
-        raise ValueError("Falta la columna 'fecha' en el Excel. Agrega la columna 'fecha' con la fecha a usar.")
-    for valor in df[col].tolist():
-        convertida = _convertir_valor_fecha(valor)
-        if convertida:
-            return convertida
-    raise ValueError("La columna 'fecha' del Excel esta vacia. Ingresa la fecha a usar.")
+    if col is not None:
+        for valor in df[col].tolist():
+            convertida = _convertir_valor_fecha(valor)
+            if convertida:
+                return convertida
+        raise ValueError("La columna 'fecha' del Excel esta vacia. Ingresa la fecha a usar.")
+
+    # Fallback: buscar la columna 'fecha' por nombre dentro de las filas
+    # (caso de excels con encabezado en fila > 0, formato ancho)
+    matriz = [list(df.columns)] + [list(fila) for fila in df.head(20).values]
+    for i, fila in enumerate(matriz):
+        for j, celda in enumerate(fila):
+            if _normalize(_to_str(celda)) == "fecha":
+                # Encontramos el encabezado 'fecha' en fila i, columna j.
+                # Buscar el primer valor de fecha en esa columna en filas posteriores.
+                for k in range(i + 1, len(matriz)):
+                    val = matriz[k][j] if j < len(matriz[k]) else None
+                    convertida = _convertir_valor_fecha(val)
+                    if convertida:
+                        return convertida
+                # Buscar también en el resto del dataframe
+                for idx in range(max(0, i - 1), len(df)):
+                    try:
+                        val = df.iloc[idx, j]
+                    except Exception:
+                        continue
+                    convertida = _convertir_valor_fecha(val)
+                    if convertida:
+                        return convertida
+                raise ValueError("La columna 'fecha' del Excel esta vacia. Ingresa la fecha a usar.")
+
+    raise ValueError("Falta la columna 'fecha' en el Excel. Agrega la columna 'fecha' con la fecha a usar.")
 
 
 def _parse_template(template, default):

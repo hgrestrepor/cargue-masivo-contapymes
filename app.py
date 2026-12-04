@@ -1,7 +1,6 @@
 import hashlib
 import json
 import os
-from datetime import datetime
 from functools import wraps
 from requests.exceptions import ConnectionError, Timeout
 from flask import (
@@ -33,36 +32,6 @@ UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), "uploads")
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 PLANTILLA_EXCEL_MADRES = os.path.join(os.path.dirname(__file__), "plantilla_excel_madres.xlsx")
-PLANTILLA_EXCEL_TRANSPORTES = os.path.join(os.path.dirname(__file__), "plantilla_excel_transportes.xlsx")
-
-# LOG TEMPORAL de respuestas del endpoint (diagnóstico). Se puede borrar.
-LOG_RESPUESTA_ENDPOINT = os.path.join(os.path.dirname(__file__), "endpoint_respuestas.log")
-
-
-def log_respuesta_endpoint(tipo, registro, ruta, oprdata=None, opr_resp=None,
-                           enc=None, detalle=None, error=None):
-    """LOG TEMPORAL: agrega al archivo la respuesta del endpoint al enviar un JSON.
-
-    No modifica ningún flujo: solo escribe una línea y nunca lanza excepciones."""
-    try:
-        fecha = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cuerpo = {
-            "init": (oprdata or {}).get("datosprincipales", {}).get("init", ""),
-            "mtotaloperacion": (oprdata or {}).get("encabezado", {}).get("mtotaloperacion", ""),
-            "encabezado": enc or {},
-            "detalle": detalle or "",
-            "respuesta_cruda": opr_resp,
-        }
-        if error is not None:
-            cuerpo["error"] = str(error)
-        with open(LOG_RESPUESTA_ENDPOINT, "a", encoding="utf-8") as fh:
-            fh.write(
-                f"{fecha} | tipo={tipo} | registro={registro or 'sin dato'} | "
-                f"archivo={os.path.basename(ruta or '')} | "
-                f"{json.dumps(cuerpo, ensure_ascii=False, default=str)}\n"
-            )
-    except Exception:
-        pass
 
 
 def login_required(f):
@@ -152,20 +121,6 @@ def dashboard_transportes():
     return render_template("dashboard_transportes.html")
 
 
-@app.route("/plantilla-transportes")
-@login_required
-def plantilla_transportes():
-    """Descarga la plantilla de Excel de transportes (plantilla_excel_transportes.xlsx)."""
-    if not os.path.exists(PLANTILLA_EXCEL_TRANSPORTES):
-        flash("No se encontró la plantilla de Excel de transportes.", "danger")
-        return responder(url_for("dashboard_transportes"), ok=False)
-    return send_file(
-        PLANTILLA_EXCEL_TRANSPORTES,
-        as_attachment=True,
-        download_name="plantilla_excel_transportes.xlsx",
-    )
-
-
 @app.route("/upload", methods=["POST"])
 @login_required
 def upload():
@@ -189,36 +144,20 @@ def upload():
 
     try:
         import pandas as pd
-        from procesador_excel import generar_jsons, _fecha_contable, _columna_fecha, _preparar_dataframe
+        from procesador_excel import generar_jsons
         from servicio_api import (
             get_auth, extraer_keyagente, get_base_url, enviar_operacion,
             extraer_encabezado, detalle_respuesta,
         )
 
-        # Leer el Excel probando diferentes filas de header para encontrar la columna 'fecha'
-        df = None
-        for header_row in [0, 1, 2, None]:
-            df_try = pd.read_excel(filepath, header=header_row)
-            col_fecha = _columna_fecha(df_try)
-            if col_fecha is not None:
-                df = df_try
-                break
-
-        # Si aún no se encontró la columna fecha, intentar con _preparar_dataframe
-        if df is None:
-            df = pd.read_excel(filepath, header=None)
-            df_preparado, _ = _preparar_dataframe(df)
-            if df_preparado is not None and len(df_preparado.columns) > 0:
-                df = df_preparado
-
-        if df is None:
-            raise ValueError("No se pudo leer el archivo Excel correctamente")
-
+        df = pd.read_excel(filepath)
         num_registros = len(df)
         cfg = get_config_json()
-
+        json_padre = cfg["json_padre"]
+        json_hijo = cfg["json_hijo"]
+        mapeo = cfg["mapeo"]
         creados, registros_json, error, archivos_generados = generar_jsons(
-            df, file.filename, cfg["json_padre"], cfg["json_hijo"], cfg["mapeo"],
+            df, file.filename, json_padre, json_hijo, mapeo,
             usuario=session.get("username", ""),
         )
         if error:
@@ -256,7 +195,7 @@ def upload():
             return responder(url_for("dashboard"), ok=False)
 
         save_config_json(
-            cfg["json_padre"], cfg["json_hijo"], cfg["mapeo"],
+            json_padre, json_hijo, cfg["mapeo"],
             endpoint={
                 "ep_ip": cfg["ep_ip"], "ep_puerto": cfg["ep_puerto"],
                 "ep_email": cfg["ep_email"], "ep_password": cfg["ep_password"],
@@ -278,8 +217,6 @@ def upload():
                 opr_resp = enviar_operacion(cfg, keyagente, oprdata)
                 enc = extraer_encabezado(opr_resp)
                 ok = enc.get("resultado", "false") == "true"
-                log_respuesta_endpoint("Madres", tercero, ruta, oprdata, opr_resp,
-                                       enc, detalle_respuesta(opr_resp))
                 if ok:
                     exitosos += 1
                 else:
@@ -291,7 +228,6 @@ def upload():
                         "detalle": detalle_respuesta(opr_resp),
                     })
             except Exception as exc:
-                log_respuesta_endpoint("Madres", tercero, ruta, error=mensaje_error(exc))
                 fallidos.append({
                     "tercero": tercero,
                     "archivo": ruta,
@@ -374,12 +310,6 @@ def upload_transportes():
 
         log_upload(file.filename, True, num_registros, tipo="Transportes", usuario=session.get("username", ""))
 
-        import procesador_excel as _procesador_transporte
-        avisos_transporte = list(_procesador_transporte.ULTIMOS_AVISOS_TRANSPORTE)
-        if avisos_transporte:
-            cuerpo_avisos = " || ".join(str(a) for a in avisos_transporte)
-            flash(f"Avisos de generación de transportes: {cuerpo_avisos}", "warning")
-
         if not cfg.get("ep_email") or not cfg.get("ep_password"):
             flash(
                 "JSONs generados pero no se enviaron: configura el Email y la contraseña del endpoint.",
@@ -438,8 +368,6 @@ def upload_transportes():
                 opr_resp = enviar_operacion(cfg, keyagente, oprdata)
                 enc = extraer_encabezado(opr_resp)
                 ok = enc.get("resultado", "false") == "true"
-                log_respuesta_endpoint("Transportes", registro, ruta, oprdata, opr_resp,
-                                       enc, detalle_respuesta(opr_resp))
                 if ok:
                     exitosos += 1
                 else:
@@ -451,7 +379,6 @@ def upload_transportes():
                         "detalle": detalle_respuesta(opr_resp),
                     })
             except Exception as exc:
-                log_respuesta_endpoint("Transportes", registro, ruta, error=mensaje_error(exc))
                 fallidos.append({
                     "registro": registro,
                     "archivo": ruta,
